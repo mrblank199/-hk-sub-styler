@@ -40,6 +40,9 @@ jobs:
           python -m py_compile hk_sub_styler.py
           python -c "import en_core_web_sm; nlp=en_core_web_sm.load(); names=[e.text for e in nlp('John met Mary.').ents if e.label_ == 'PERSON']; assert 'John' in names and 'Mary' in names, names"
           ./dist/hk-sub-styler --list-presets
+          printf '1\\n00:00:01,000 --> 00:00:03,000\\nJohn met Mary.\\n' > smoke.srt
+          ./dist/hk-sub-styler smoke.srt --output smoke.ass
+          grep -qF '{\\c&H' smoke.ass
       - name: Build .deb package
         run: |
           set -e
