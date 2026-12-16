@@ -482,12 +482,18 @@ class App:
         self.status_var.set(f"Found {len(self.font_families)} installed font families on this PC.")
 
     def preview_font(self, _event=None):
+        # Do not ask the Linux Tk font backend to instantiate the selected
+        # family while the user is choosing it. Some fontconfig/Tk builds can
+        # terminate the whole process when a family is unavailable or malformed.
+        # Keep the selection as data for ASS export and update a safe text preview.
         family = self.font_var.get().strip()
-        if family:
-            try:
-                self.font_preview.configure(font=(family, 14))
-            except tk.TclError:
-                self.font_preview.configure(font=("TkDefaultFont", 12))
+        try:
+            self.font_preview.configure(
+                text=f"Selected font: {family or 'Default'}  |  မြန်မာစာ English",
+                font=("TkDefaultFont", 12),
+            )
+        except tk.TclError:
+            pass
 
     def _file_row(self, parent, label, variable, command):
         tk.Label(parent, text=label, bg="#111318", fg="#eeeeF2",
