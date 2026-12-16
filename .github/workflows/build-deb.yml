@@ -35,6 +35,11 @@ jobs:
             --collect-all confection --collect-all blis --collect-all wasabi \
             --collect-all weasel --collect-all typer --collect-all pydantic \
             --collect-all numpy --hidden-import en_core_web_sm hk_sub_styler.py
+      - name: Smoke test bundled AI model and CLI
+        run: |
+          python -m py_compile hk_sub_styler.py
+          python -c "import en_core_web_sm; nlp=en_core_web_sm.load(); names=[e.text for e in nlp('John met Mary.').ents if e.label_ == 'PERSON']; assert 'John' in names and 'Mary' in names, names"
+          ./dist/hk-sub-styler --list-presets
       - name: Build .deb package
         run: |
           set -e
