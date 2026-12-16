@@ -39,6 +39,11 @@ jobs:
           --collect-all weasel --collect-all typer --collect-all pydantic
           --collect-all numpy --hidden-import en_core_web_sm hk_sub_styler.py
 
+      - name: Smoke test offline AI model and Python source
+        run: |
+          python -m py_compile hk_sub_styler.py
+          python -c "import en_core_web_sm; nlp=en_core_web_sm.load(); names=[e.text for e in nlp('John met Mary.').ents if e.label_ == 'PERSON']; assert 'John' in names and 'Mary' in names, names"
+
       - name: Verify executable
         shell: pwsh
         run: |
