@@ -227,6 +227,85 @@ def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True
         styled, _ = colorize_english_speakers(styled)
     return styled, changed
 
+
+def _srt_time_to_ass(value: str) -> str:
+    value = value.strip().replace(",", ".")
+    match = re.fullmatch(r"(\d{2}):(\d{2}):(\d{2})\.(\d{3})", value)
+    if not match:
+        raise ValueError(f"Invalid SRT timestamp: {value}")
+    return f"{match.group(1)}:{match.group(2)}:{match.group(3)}.{match.group(4)[:2]}"
+
+def _srt_text_to_ass(value: str) -> str:
+    value = value.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    value = re.sub(r"<br\\s*/?>", r"\\N", value, flags=re.I)
+    value = re.sub(r"</?i>", lambda m: r"{\\i1}" if not m.group(0).startswith("</") else r"{\\i0}", value, flags=re.I)
+    value = re.sub(r"</?b>", lambda m: r"{\\b1}" if not m.group(0).startswith("</") else r"{\\b0}", value, flags=re.I)
+    value = re.sub(r"</?u>", lambda m: r"{\\u1}" if not m.group(0).startswith("</") else r"{\\u0}", value, flags=re.I)
+    value = re.sub(r"<font\\s+color=[\"']?(#[0-9a-fA-F]{6})[\"']?\\s*>",
+                   lambda m: "{\\c&H" + m.group(1)[5:7] + m.group(1)[3:5] + m.group(1)[1:3] + "&}", value, flags=re.I)
+    value = re.sub(r"</font>", r"{\\c}", value, flags=re.I)
+    value = re.sub(r"<[^>]+>", "", value)
+    return value.replace("{", r"\{") .replace("\\n", r"\N")
+
+def convert_srt_to_ass(text: str, preset_name: str, font_name: str | None = None,
+                       auto_speaker_colors: bool = True, style_overrides: dict | None = None):
+    if preset_name not in PRESETS:
+        raise ValueError(f"Unknown preset: {preset_name}")
+    style = dict(PRESETS[preset_name])
+    if font_name:
+        style["Fontname"] = font_name
+    style.update((style_overrides or {}).get("Default", {}))
+    style_format = ["Name", "Fontname", "Fontsize", "PrimaryColour", "SecondaryColour",
+                    "OutlineColour", "BackColour", "Bold", "Italic", "Underline",
+                    "StrikeOut", "ScaleX", "ScaleY", "Spacing", "Angle", "BorderStyle",
+                    "Outline", "Shadow", "Alignment", "MarginL", "MarginR", "MarginV", "Encoding"]
+    style_values = {
+        "Name": "Default", "Underline": "0", "StrikeOut": "0", "ScaleX": "100",
+        "ScaleY": "100", "Spacing": "0", "Angle": "0",
+    }
+    style_values.update(style)
+    style_line = "Style: " + ",".join(str(style_values.get(k, "")) for k in style_format)
+    event_format = ["Layer", "Start", "End", "Style", "Name", "MarginL", "MarginR",
+                    "MarginV", "Effect", "Text"]
+    blocks = re.split(r"(?:\\r?\\n){2,}", text.strip().lstrip("\\ufeff"))
+    events = []
+    for block in blocks:
+        lines = block.replace("\\r", "").split("\\n")
+        lines = [line for line in lines if line.strip()]
+        if not lines:
+            continue
+        timing_index = next((i for i, line in enumerate(lines)
+                             if "-->" in line and re.search(r"\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}", line)), None)
+        if timing_index is None:
+            continue
+        timing = re.match(r"\\s*(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})\\s*-->\\s*(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})", lines[timing_index])
+        if not timing:
+            continue
+        start, end = _srt_time_to_ass(timing.group(1)), _srt_time_to_ass(timing.group(2))
+        body_lines = lines[timing_index + 1:]
+        if not body_lines:
+            continue
+        body = _srt_text_to_ass("\\n".join(body_lines))
+        speaker = ""
+        speaker_match = re.match(r"^([A-Za-z][A-Za-z0-9 _.'’\\-]{0,29}):\\s+", body)
+        if speaker_match:
+            speaker = speaker_match.group(1).strip()
+        # Quote commas in the Text field by joining the fixed ASS columns first.
+        events.append("Dialogue: 0," + start + "," + end + ",Default," + speaker +
+                      ",0,0,0,," + body)
+    if not events:
+        raise ValueError("No valid SRT subtitle cues found. Check the file's timestamps and text.")
+    header = [
+        "[Script Info]", "Title: HK SUB STYLER converted subtitle", "ScriptType: v4.00+",
+        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "",
+        "[V4+ Styles]", "Format: " + ", ".join(style_format), style_line, "",
+        "[Events]", "Format: " + ", ".join(event_format),
+    ]
+    result = "\\n".join(header + events) + "\\n"
+    if auto_speaker_colors:
+        result, _ = colorize_english_speakers(result)
+    return result, len(events)
+
 def output_path_for(source: Path, output: str | None, in_place: bool):
     if in_place:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -247,10 +326,16 @@ def process_file(input_file: str, preset: str, output: str | None = None, in_pla
     source = Path(input_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Input file not found: {source}")
-    if source.suffix.lower() != ".ass":
-        raise ValueError("Only .ass subtitle files are supported.")
+    suffix = source.suffix.lower()
     text, encoding = read_text(source)
-    updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name, style_overrides)
+    if suffix == ".srt":
+        updated, count = convert_srt_to_ass(text, preset, font_name, auto_speaker_colors, style_overrides)
+    elif suffix == ".ass":
+        updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name, style_overrides)
+    else:
+        raise ValueError("Choose an .srt or .ass subtitle file.")
+    if suffix == ".srt" and not in_place and not output:
+        output = str(source.with_suffix(".ass"))
     dest, backup = output_path_for(source, output, in_place)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", encoding=encoding, newline="") as f:
@@ -273,7 +358,7 @@ class App:
         self.inplace_var = tk.BooleanVar(value=False)
         self.speaker_colors_var = tk.BooleanVar(value=True)
         self.style_overrides = {}
-        self.status_var = tk.StringVar(value="Choose an ASS file to begin.")
+        self.status_var = tk.StringVar(value="Choose an SRT or ASS file to begin.")
         self._build()
 
     def _build(self):
@@ -291,7 +376,7 @@ class App:
                  font=("Segoe UI", 23, "bold")).pack(anchor="w")
         tk.Label(outer, text="Cross-platform ASS subtitle style presets",
                  bg="#111318", fg="#9da3b4", font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 18))
-        self._file_row(outer, "Input .ass", self.input_var, self.pick_input)
+        self._file_row(outer, "Input .srt / .ass", self.input_var, self.pick_input)
         self._file_row(outer, "Output file", self.output_var, self.pick_output)
         tk.Label(outer, text="Style preset", bg="#111318", fg="#eeeeF2",
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(15, 5))
@@ -333,7 +418,12 @@ class App:
 
 
     def _read_style_records(self, path):
-        text, _encoding = read_text(Path(path))
+        source = Path(path)
+        if source.suffix.lower() == ".srt":
+            base = dict(PRESETS.get(self.preset_var.get(), PRESETS["Anime Fansub"]))
+            base["Name"] = "Default"
+            return [base]
+        text, _encoding = read_text(source)
         records, in_styles, fmt = [], False, None
         for line in text.splitlines():
             st = line.strip()
@@ -506,12 +596,12 @@ class App:
                   activebackground="#414c61", relief="flat", padx=14).pack(side="left", padx=(8, 0))
 
     def pick_input(self):
-        p = filedialog.askopenfilename(filetypes=[("ASS subtitles", "*.ass"), ("All files", "*.*")])
+        p = filedialog.askopenfilename(filetypes=[("Subtitles", "*.srt *.ass"), ("SRT subtitles", "*.srt"), ("ASS subtitles", "*.ass"), ("All files", "*.*")])
         if p:
             self.input_var.set(p)
             if not self.output_var.get():
                 path = Path(p)
-                self.output_var.set(str(path.with_name(path.stem + ".styled" + path.suffix)))
+                self.output_var.set(str(path.with_suffix(".ass") if path.suffix.lower() == ".srt" else path.with_name(path.stem + ".styled" + path.suffix)))
 
     def pick_output(self):
         p = filedialog.asksaveasfilename(defaultextension=".ass", filetypes=[("ASS subtitles", "*.ass")])
@@ -521,7 +611,7 @@ class App:
     def apply(self):
         try:
             if not self.input_var.get():
-                raise ValueError("Please select an input ASS file.")
+                raise ValueError("Please select an input SRT or ASS file.")
             dest, count, backup = process_file(
                 self.input_var.get(), self.preset_var.get(),
                 output=self.output_var.get() or None,
@@ -539,7 +629,7 @@ class App:
             messagebox.showerror(APP_NAME, str(exc))
 
 def main():
-    parser = argparse.ArgumentParser(description=APP_NAME + " - style ASS subtitles")
+    parser = argparse.ArgumentParser(description=APP_NAME + " - convert SRT to styled ASS or style ASS subtitles")
     parser.add_argument("input", nargs="?", help="Input .ass file")
     parser.add_argument("-p", "--preset", choices=list(PRESETS), default="Anime Fansub")
     parser.add_argument("-o", "--output", help="Output .ass path (default: name.styled.ass)")
