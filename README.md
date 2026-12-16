@@ -1,6 +1,6 @@
 # HK SUB STYLER
 
-A lightweight offline ASS subtitle styling utility for Linux and Windows. Includes a graphical interface and command-line mode.
+A lightweight offline subtitle styling utility for Linux and Windows. Converts SRT subtitles into styled ASS files and can restyle existing ASS files. Includes a graphical interface and command-line mode.
 
 **Developer by kyal yaung min lay**
 
@@ -9,7 +9,8 @@ A lightweight offline ASS subtitle styling utility for Linux and Windows. Includ
 - Five presets: Anime Fansub, Premium Hentai, Cinematic, Neon / Glow, Romance / Soft.
 - GUI and CLI in one Python application.
 - Offline operation; no account, API key, or network connection required.
-- Changes style properties in the ASS style sections only.
+- Converts standard `.srt` subtitle cues into a complete `.ass` file with the selected preset.
+- Changes style properties in existing ASS style sections.
 - Dialogue text, event timestamps, speaker names, karaoke tags and event lines are not rewritten.
 - Exports to a new file by default.
 - Optional in-place editing creates a timestamped .bak backup first.
@@ -59,7 +60,11 @@ Apply a preset and create a separate output file:
 
     python3 hk_sub_styler.py input.ass --preset "Anime Fansub"
 
-Choose output path:
+Convert SRT to a styled ASS file:
+
+    python3 hk_sub_styler.py input.srt --preset "Anime Fansub" --output output.ass
+
+Restyle an existing ASS file:
 
     python3 hk_sub_styler.py input.ass --preset "Cinematic" --output output.ass
 
@@ -71,7 +76,8 @@ On Windows, replace python3 with py if required.
 
 ## Important notes
 
-- This tool edits Style records under [V4+ Styles] or [V4 Styles]. It does not alter [Events].
+- For SRT input, subtitle text and cue timings are carried into ASS Dialogue events; the SRT source is never overwritten. The output is always `.ass`.
+- For ASS input, the tool edits Style records under [V4+ Styles] or [V4 Styles].
 - Inline override tags inside dialogue (for example font, size, colour, or positioning overrides) can take precedence over style definitions. Those tags are intentionally preserved, so check the rendered result in your subtitle player.
 - Always review the output in your target subtitle renderer before publishing.
 - Keep a copy of important source subtitle files.
