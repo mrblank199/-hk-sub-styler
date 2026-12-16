@@ -254,8 +254,8 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("700x440")
-        self.root.minsize(570, 390)
+        self.root.geometry("700x540")
+        self.root.minsize(570, 470)
         self.root.configure(bg="#111318")
         self.input_var = tk.StringVar()
         self.output_var = tk.StringVar()
