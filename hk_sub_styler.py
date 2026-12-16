@@ -7,6 +7,8 @@ import argparse
 import csv
 import io
 import os
+import re
+import zlib
 import shutil
 import sys
 from datetime import datetime
@@ -19,15 +21,44 @@ DEVELOPER = "Developer by kyal yaung min lay"
 
 PRESETS = {
     "Anime Fansub": {
-        "Fontname": "Noto Sans",
-        "Fontsize": "54",
-        "PrimaryColour": "&H00FFFFFF",
-        "SecondaryColour": "&H0000FFFF",
-        "OutlineColour": "&H00000000",
-        "BackColour": "&H80000000",
+        "Fontname": "Noto Sans", "Fontsize": "56",
+        "PrimaryColour": "&H00FFFFFF", "SecondaryColour": "&H0000D7FF",
+        "OutlineColour": "&H00090912", "BackColour": "&H90000000",
         "Bold": "-1", "Italic": "0", "BorderStyle": "1",
-        "Outline": "3.0", "Shadow": "1.5", "Alignment": "2",
-        "MarginL": "50", "MarginR": "50", "MarginV": "38", "Encoding": "1",
+        "Outline": "3.2", "Shadow": "1.8", "Alignment": "2",
+        "MarginL": "58", "MarginR": "58", "MarginV": "42", "Encoding": "1",
+    },
+    "Anime Premium": {
+        "Fontname": "Noto Sans", "Fontsize": "54",
+        "PrimaryColour": "&H00F8F8FF", "SecondaryColour": "&H0000C8FF",
+        "OutlineColour": "&H00110B20", "BackColour": "&H99000000",
+        "Bold": "-1", "Italic": "0", "BorderStyle": "1",
+        "Outline": "2.8", "Shadow": "1.4", "Alignment": "2",
+        "MarginL": "64", "MarginR": "64", "MarginV": "44", "Encoding": "1",
+    },
+    "Anime Vibrant": {
+        "Fontname": "Noto Sans", "Fontsize": "55",
+        "PrimaryColour": "&H00FFFFFF", "SecondaryColour": "&H00FFFF66",
+        "OutlineColour": "&H00200A30", "BackColour": "&H90000000",
+        "Bold": "-1", "Italic": "0", "BorderStyle": "1",
+        "Outline": "3.4", "Shadow": "1.8", "Alignment": "2",
+        "MarginL": "54", "MarginR": "54", "MarginV": "40", "Encoding": "1",
+    },
+    "Anime Soft": {
+        "Fontname": "Noto Sans", "Fontsize": "53",
+        "PrimaryColour": "&H00F8F4FF", "SecondaryColour": "&H00D9B8FF",
+        "OutlineColour": "&H00251A32", "BackColour": "&H88000000",
+        "Bold": "0", "Italic": "0", "BorderStyle": "1",
+        "Outline": "2.4", "Shadow": "1.2", "Alignment": "2",
+        "MarginL": "66", "MarginR": "66", "MarginV": "46", "Encoding": "1",
+    },
+    "Anime Classic": {
+        "Fontname": "Arial", "Fontsize": "52",
+        "PrimaryColour": "&H00FFFFFF", "SecondaryColour": "&H0000FFFF",
+        "OutlineColour": "&H00000000", "BackColour": "&H80000000",
+        "Bold": "-1", "Italic": "0", "BorderStyle": "1",
+        "Outline": "3.0", "Shadow": "1.2", "Alignment": "2",
+        "MarginL": "55", "MarginR": "55", "MarginV": "38", "Encoding": "1",
     },
     "Premium Hentai": {
         "Fontname": "Noto Sans",
@@ -88,7 +119,56 @@ def read_text(path: Path):
             pass
     raise UnicodeError("Unsupported subtitle text encoding")
 
-def style_ass_text(text: str, preset_name: str):
+SPEAKER_COLORS = [
+    "00D7FF", "00A5FF", "00E68A", "FF80C0",
+    "B080FF", "40D0D0", "6090FF", "FFB060",
+    "80DFFF", "D0A0FF", "60E0A0", "FF9090",
+]
+ENGLISH_SPEAKER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _.'’\\-]{0,29}$")
+
+def colorize_english_speakers(text: str):
+    """Colorize dialogue lines whose ASS Name field is an English speaker name."""
+    lines = text.splitlines(keepends=True)
+    in_events = False
+    event_format = None
+    output = []
+    colored = set()
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_events = stripped.lower() == "[events]"
+            event_format = None
+            output.append(line)
+            continue
+        if in_events and stripped.lower().startswith("format:"):
+            event_format = [x.strip() for x in stripped.split(":", 1)[1].split(",")]
+            output.append(line)
+            continue
+        if in_events and stripped.lower().startswith("dialogue:") and event_format:
+            prefix, record = line.split(":", 1)
+            fields = record.split(",", len(event_format) - 1)
+            if len(fields) == len(event_format):
+                indexes = {name.lower(): i for i, name in enumerate(event_format)}
+                ni, ti = indexes.get("name"), indexes.get("text")
+                if ni is not None and ti is not None:
+                    speaker = fields[ni].strip()
+                    if ENGLISH_SPEAKER_RE.fullmatch(speaker):
+                        color = SPEAKER_COLORS[zlib.crc32(speaker.casefold().encode("utf-8")) % len(SPEAKER_COLORS)]
+                        body = fields[ti]
+                        pos = 0
+                        while body.startswith("{\\", pos):
+                            end = body.find("}", pos + 2)
+                            if end < 0:
+                                break
+                            pos = end + 1
+                        body = body[:pos] + "{\\\\c&H" + color + "&}" + body[pos:]
+                        fields[ti] = body
+                        line = prefix + ":" + ",".join(fields)
+                        colored.add(speaker)
+        output.append(line)
+    return "".join(output), len(colored)
+
+def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True):
     if preset_name not in PRESETS:
         raise ValueError(f"Unknown preset: {preset_name}")
     style = PRESETS[preset_name]
@@ -134,7 +214,10 @@ def style_ass_text(text: str, preset_name: str):
         output.append(line)
     if changed == 0:
         raise ValueError("No valid Style records found in [V4+ Styles] or [V4 Styles].")
-    return "".join(output), changed
+    styled = "".join(output)
+    if auto_speaker_colors:
+        styled, _ = colorize_english_speakers(styled)
+    return styled, changed
 
 def output_path_for(source: Path, output: str | None, in_place: bool):
     if in_place:
@@ -150,14 +233,15 @@ def output_path_for(source: Path, output: str | None, in_place: bool):
         raise ValueError("Output path matches input. Use --in-place to overwrite with a backup.")
     return dest, None
 
-def process_file(input_file: str, preset: str, output: str | None = None, in_place: bool = False):
+def process_file(input_file: str, preset: str, output: str | None = None, in_place: bool = False,
+                 auto_speaker_colors: bool = True):
     source = Path(input_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Input file not found: {source}")
     if source.suffix.lower() != ".ass":
         raise ValueError("Only .ass subtitle files are supported.")
     text, encoding = read_text(source)
-    updated, count = style_ass_text(text, preset)
+    updated, count = style_ass_text(text, preset, auto_speaker_colors)
     dest, backup = output_path_for(source, output, in_place)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", encoding=encoding, newline="") as f:
@@ -175,6 +259,7 @@ class App:
         self.output_var = tk.StringVar()
         self.preset_var = tk.StringVar(value="Anime Fansub")
         self.inplace_var = tk.BooleanVar(value=False)
+        self.speaker_colors_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="Choose an ASS file to begin.")
         self._build()
 
@@ -199,10 +284,14 @@ class App:
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(15, 5))
         combo = ttk.Combobox(outer, textvariable=self.preset_var, values=list(PRESETS), state="readonly")
         combo.pack(fill="x")
+        tk.Checkbutton(outer, text="Auto color English speaker names (each character gets a distinct color)",
+                       variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
+                       activebackground="#111318", activeforeground="#ffffff",
+                       selectcolor="#242936", font=("Segoe UI", 9)).pack(anchor="w", pady=(12, 4))
         tk.Checkbutton(outer, text="Overwrite input file (create timestamped .bak backup)",
                        variable=self.inplace_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
-                       selectcolor="#242936", font=("Segoe UI", 9)).pack(anchor="w", pady=12)
+                       selectcolor="#242936", font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
         tk.Button(outer, text="APPLY STYLE  →", command=self.apply, bg="#7c4dff",
                   fg="white", activebackground="#6840d8", activeforeground="white",
                   relief="flat", font=("Segoe UI", 11, "bold"), padx=18, pady=11).pack(fill="x", pady=(4, 12))
@@ -241,7 +330,8 @@ class App:
             dest, count, backup = process_file(
                 self.input_var.get(), self.preset_var.get(),
                 output=self.output_var.get() or None,
-                in_place=self.inplace_var.get())
+                in_place=self.inplace_var.get(),
+                auto_speaker_colors=self.speaker_colors_var.get())
             msg = f"Success: updated {count} style(s). Saved to: {dest}"
             if backup:
                 msg += f" Backup: {backup}"
@@ -257,6 +347,7 @@ def main():
     parser.add_argument("-p", "--preset", choices=list(PRESETS), default="Anime Fansub")
     parser.add_argument("-o", "--output", help="Output .ass path (default: name.styled.ass)")
     parser.add_argument("--in-place", action="store_true", help="Overwrite input after making timestamped .bak backup")
+    parser.add_argument("--no-speaker-colors", action="store_true", help="Disable automatic English speaker-name colors")
     parser.add_argument("--list-presets", action="store_true", help="List available presets")
     args = parser.parse_args()
     if args.list_presets:
@@ -264,7 +355,8 @@ def main():
         return 0
     if args.input:
         try:
-            dest, count, backup = process_file(args.input, args.preset, args.output, args.in_place)
+            dest, count, backup = process_file(args.input, args.preset, args.output, args.in_place,
+                                               auto_speaker_colors=not args.no_speaker_colors)
             print(f"Done: {count} style(s) updated -> {dest}")
             if backup:
                 print(f"Backup: {backup}")
