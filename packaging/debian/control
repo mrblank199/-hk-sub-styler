@@ -1,0 +1,11 @@
+Package: hk-sub-styler
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.10), python3-tk
+Recommends: fonts-noto-core
+Maintainer: kyal yaung min lay
+Description: Offline ASS subtitle style editor
+ HK SUB STYLER applies selectable style presets to ASS subtitle style
+ records. Includes a graphical interface and command-line mode.
