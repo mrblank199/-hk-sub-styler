@@ -25,7 +25,7 @@ jobs:
       - name: Install offline AI runtime and model
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "spacy==3.8.7" pyinstaller
+          python -m pip install "spacy==3.8.7" pyinstaller click
           python -m pip install "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
       - name: Build standalone Windows GUI executable with offline AI
@@ -37,7 +37,7 @@ jobs:
           --collect-all murmurhash --collect-all srsly --collect-all catalogue
           --collect-all confection --collect-all blis --collect-all wasabi
           --collect-all weasel --collect-all typer --collect-all pydantic
-          --collect-all numpy --hidden-import en_core_web_sm hk_sub_styler.py
+          --collect-all numpy --collect-all click --hidden-import en_core_web_sm hk_sub_styler.py
 
       - name: Smoke test offline AI model and Python source
         run: |
