@@ -431,7 +431,7 @@ class App:
         tk.Button(outer, text="EDIT INDIVIDUAL ASS STYLES  ✎", command=self.open_style_editor,
                   bg="#303747", fg="white", activebackground="#414c61",
                   relief="flat", font=("Segoe UI", 10, "bold"), pady=9).pack(fill="x", pady=(12, 5))
-        tk.Checkbutton(outer, text="Auto color English speaker names (each character gets a distinct color)",
+        tk.Checkbutton(outer, text="Auto color likely English names anywhere in subtitle text",
                        variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
                        selectcolor="#242936", font=("Segoe UI", 9)).pack(anchor="w", pady=(12, 4))
