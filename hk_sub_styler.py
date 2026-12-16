@@ -14,7 +14,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk, colorchooser
 import tkinter.font as tkfont
 
 APP_NAME = "HK SUB STYLER"
@@ -169,7 +169,7 @@ def colorize_english_speakers(text: str):
         output.append(line)
     return "".join(output), len(colored)
 
-def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True, font_name: str | None = None):
+def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True, font_name: str | None = None, style_overrides: dict | None = None):
     if preset_name not in PRESETS:
         raise ValueError(f"Unknown preset: {preset_name}")
     style = PRESETS[preset_name]
@@ -204,11 +204,16 @@ def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True
             if len(values) != len(current_format):
                 output.append(line)
                 continue
+            name_index = next((i for i, field in enumerate(current_format) if field.strip().lower() == "name"), None)
+            style_name = values[name_index].strip() if name_index is not None else ""
+            custom = (style_overrides or {}).get(style_name, {})
             for idx, field in enumerate(current_format):
                 if field in style:
                     values[idx] = style[field]
                 if field == "Fontname" and font_name:
                     values[idx] = font_name
+                if field in custom:
+                    values[idx] = str(custom[field])
             stream = io.StringIO()
             csv.writer(stream, lineterminator="").writerow(values)
             output.append(prefix + ": " + stream.getvalue() + ending)
@@ -237,14 +242,15 @@ def output_path_for(source: Path, output: str | None, in_place: bool):
     return dest, None
 
 def process_file(input_file: str, preset: str, output: str | None = None, in_place: bool = False,
-                 auto_speaker_colors: bool = True, font_name: str | None = None):
+                 auto_speaker_colors: bool = True, font_name: str | None = None,
+                 style_overrides: dict | None = None):
     source = Path(input_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Input file not found: {source}")
     if source.suffix.lower() != ".ass":
         raise ValueError("Only .ass subtitle files are supported.")
     text, encoding = read_text(source)
-    updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name)
+    updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name, style_overrides)
     dest, backup = output_path_for(source, output, in_place)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", encoding=encoding, newline="") as f:
@@ -266,6 +272,7 @@ class App:
         self.font_var = tk.StringVar(value=initial_font)
         self.inplace_var = tk.BooleanVar(value=False)
         self.speaker_colors_var = tk.BooleanVar(value=True)
+        self.style_overrides = {}
         self.status_var = tk.StringVar(value="Choose an ASS file to begin.")
         self._build()
 
@@ -305,6 +312,9 @@ class App:
         self.font_combo.bind("<<ComboboxSelected>>", self.preview_font)
         tk.Label(outer, text="Only fonts installed on this PC are listed. Install a font first, then press Refresh.",
                  bg="#111318", fg="#8f98aa", font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 0))
+        tk.Button(outer, text="EDIT INDIVIDUAL ASS STYLES  ✎", command=self.open_style_editor,
+                  bg="#303747", fg="white", activebackground="#414c61",
+                  relief="flat", font=("Segoe UI", 10, "bold"), pady=9).pack(fill="x", pady=(12, 5))
         tk.Checkbutton(outer, text="Auto color English speaker names (each character gets a distinct color)",
                        variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
@@ -320,6 +330,132 @@ class App:
                  wraplength=640, justify="left").pack(anchor="w", pady=(4, 12))
         tk.Label(outer, text=DEVELOPER, bg="#111318", fg="#777f91",
                  font=("Segoe UI", 9)).pack(side="bottom", anchor="w")
+
+
+    def _read_style_records(self, path):
+        text, _encoding = read_text(Path(path))
+        records, in_styles, fmt = [], False, None
+        for line in text.splitlines():
+            st = line.strip()
+            if st.startswith("[") and st.endswith("]"):
+                in_styles = st in STYLE_SECTIONS
+                fmt = None
+            elif in_styles and st.lower().startswith("format:"):
+                fmt = [x.strip() for x in st.split(":", 1)[1].split(",")]
+            elif in_styles and st.lower().startswith("style:") and fmt:
+                try:
+                    vals = next(csv.reader([st.split(":", 1)[1].strip()], skipinitialspace=True))
+                    if len(vals) == len(fmt):
+                        row = dict(zip(fmt, vals))
+                        if row.get("Name"):
+                            records.append(row)
+                except (csv.Error, StopIteration):
+                    pass
+        if not records:
+            raise ValueError("No ASS Style records found. Choose a valid .ass file.")
+        return records
+
+    @staticmethod
+    def _ass_to_hex(value):
+        match = re.search(r"&H(?:[0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})&?", value or "")
+        if not match:
+            return "#FFFFFF"
+        bgr = match.group(1)
+        return "#" + bgr[4:6] + bgr[2:4] + bgr[0:2]
+
+    @staticmethod
+    def _hex_to_ass(value):
+        rgb = value.lstrip("#")
+        return "&H00" + rgb[4:6].upper() + rgb[2:4].upper() + rgb[0:2].upper() if len(rgb) == 6 else "&H00FFFFFF"
+
+    def open_style_editor(self):
+        if not self.input_var.get():
+            messagebox.showwarning(APP_NAME, "Choose an ASS input file first.")
+            return
+        try:
+            records = self._read_style_records(self.input_var.get())
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return
+        win = tk.Toplevel(self.root)
+        win.title("ASS Style Editor — HK SUB STYLER")
+        win.geometry("650x570")
+        win.minsize(560, 500)
+        win.configure(bg="#111318")
+        names = [r["Name"] for r in records]
+        selected = tk.StringVar(value=names[0])
+        vars_by_field = {}
+        fields = [("Fontname", "Font"), ("Fontsize", "Font Size"),
+                  ("PrimaryColour", "Primary Color"), ("SecondaryColour", "Secondary / Karaoke Color"),
+                  ("OutlineColour", "Outline Color"), ("BackColour", "Shadow / Back Color"),
+                  ("Outline", "Outline Width"), ("Shadow", "Shadow Depth")]
+        tk.Label(win, text="Edit each ASS style independently", bg="#111318", fg="white",
+                 font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(win, text="Choose Default / Main / Signs / Italic, then set its own font and colors.",
+                 bg="#111318", fg="#aeb5c5", font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 12))
+        panel = tk.Frame(win, bg="#1b202b", padx=16, pady=14)
+        panel.pack(fill="both", expand=True, padx=18, pady=4)
+        tk.Label(panel, text="ASS Style name", bg="#1b202b", fg="#eeeeF2",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        style_combo = ttk.Combobox(panel, textvariable=selected, values=names, state="readonly")
+        style_combo.pack(fill="x", pady=(5, 14))
+        form = tk.Frame(panel, bg="#1b202b")
+        form.pack(fill="both", expand=True)
+
+        def save_current():
+            name = selected.get()
+            data = {}
+            for field, var in vars_by_field.items():
+                value = var.get().strip()
+                if value:
+                    if field.endswith("Colour") and not value.startswith("&H"):
+                        value = self._hex_to_ass(value)
+                    data[field] = value
+            if data:
+                self.style_overrides[name] = data
+            else:
+                self.style_overrides.pop(name, None)
+
+        def load_current(_event=None):
+            base = next((r for r in records if r["Name"] == selected.get()), {}).copy()
+            base.update(self.style_overrides.get(selected.get(), {}))
+            for field, var in vars_by_field.items():
+                value = base.get(field, "")
+                var.set(self._ass_to_hex(value) if field.endswith("Colour") else str(value))
+
+        for field, label in fields:
+            line = tk.Frame(form, bg="#1b202b")
+            line.pack(fill="x", pady=5)
+            tk.Label(line, text=label, bg="#1b202b", fg="#eeeeF2",
+                     width=25, anchor="w").pack(side="left")
+            var = tk.StringVar()
+            vars_by_field[field] = var
+            if field == "Fontname":
+                ttk.Combobox(line, textvariable=var, values=self.font_families,
+                             state="readonly").pack(side="left", fill="x", expand=True)
+            else:
+                tk.Entry(line, textvariable=var, bg="#252c39", fg="white",
+                         insertbackground="white", relief="flat").pack(side="left", fill="x", expand=True, ipady=6)
+                if field.endswith("Colour"):
+                    def pick_color(v=var):
+                        chosen = colorchooser.askcolor(color=v.get(), parent=win, title="Choose subtitle color")[1]
+                        if chosen:
+                            v.set(chosen.upper())
+                    tk.Button(line, text="Choose", command=pick_color, bg="#303747",
+                              fg="white", relief="flat", padx=10).pack(side="left", padx=(5, 0))
+        style_combo.bind("<<ComboboxSelected>>", lambda event: (save_current(), load_current()))
+        load_current()
+        bottom = tk.Frame(win, bg="#111318")
+        bottom.pack(fill="x", padx=18, pady=14)
+        def save_and_close():
+            save_current()
+            self.status_var.set(f"Custom settings saved for {len(self.style_overrides)} ASS style(s).")
+            win.destroy()
+        tk.Button(bottom, text="SAVE STYLE SETTINGS", command=save_and_close,
+                  bg="#7c4dff", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=16, pady=10).pack(side="right")
+        tk.Label(bottom, text="Changes apply only to the matching Style name.",
+                 bg="#111318", fg="#9da3b4", font=("Segoe UI", 8)).pack(side="left")
 
     def _get_installed_fonts(self):
         try:
@@ -375,7 +511,8 @@ class App:
                 output=self.output_var.get() or None,
                 in_place=self.inplace_var.get(),
                 auto_speaker_colors=self.speaker_colors_var.get(),
-                font_name=self.font_var.get().strip() or None)
+                font_name=self.font_var.get().strip() or None,
+                style_overrides=self.style_overrides)
             msg = f"Success: updated {count} style(s). Saved to: {dest}"
             if backup:
                 msg += f" Backup: {backup}"
