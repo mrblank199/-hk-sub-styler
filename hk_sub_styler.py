@@ -417,7 +417,17 @@ class App:
                 self.style_overrides.pop(name, None)
 
         def load_current(_event=None):
-            base = next((r for r in records if r["Name"] == selected.get()), {}).copy()
+            # Start from the selected preset, not the original ASS values.
+            # Otherwise saving the editor would silently restore the old colors/fonts
+            # and cancel the preset before export.
+            original = next((r for r in records if r["Name"] == selected.get()), {}).copy()
+            base = original.copy()
+            preset = PRESETS.get(self.preset_var.get(), {})
+            for field, value in preset.items():
+                if field in base:
+                    base[field] = value
+            if self.font_var.get().strip():
+                base["Fontname"] = self.font_var.get().strip()
             base.update(self.style_overrides.get(selected.get(), {}))
             for field, var in vars_by_field.items():
                 value = base.get(field, "")
