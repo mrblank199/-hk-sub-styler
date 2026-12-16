@@ -460,7 +460,7 @@ class App:
 
     def open_style_editor(self):
         if not self.input_var.get():
-            messagebox.showwarning(APP_NAME, "Choose an ASS input file first.")
+            messagebox.showwarning(APP_NAME, "Choose an SRT or ASS input file first.")
             return
         try:
             records = self._read_style_records(self.input_var.get())
@@ -630,7 +630,7 @@ class App:
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME + " - convert SRT to styled ASS or style ASS subtitles")
-    parser.add_argument("input", nargs="?", help="Input .ass file")
+    parser.add_argument("input", nargs="?", help="Input .srt or .ass file")
     parser.add_argument("-p", "--preset", choices=list(PRESETS), default="Anime Fansub")
     parser.add_argument("-o", "--output", help="Output .ass path (default: name.styled.ass)")
     parser.add_argument("--font", help="Override ASS font name (must be installed on playback device)")
