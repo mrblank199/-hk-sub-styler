@@ -168,7 +168,7 @@ def colorize_english_speakers(text: str):
         output.append(line)
     return "".join(output), len(colored)
 
-def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True):
+def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True, font_name: str | None = None):
     if preset_name not in PRESETS:
         raise ValueError(f"Unknown preset: {preset_name}")
     style = PRESETS[preset_name]
@@ -206,6 +206,8 @@ def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True
             for idx, field in enumerate(current_format):
                 if field in style:
                     values[idx] = style[field]
+                if field == "Fontname" and font_name:
+                    values[idx] = font_name
             stream = io.StringIO()
             csv.writer(stream, lineterminator="").writerow(values)
             output.append(prefix + ": " + stream.getvalue() + ending)
@@ -234,14 +236,14 @@ def output_path_for(source: Path, output: str | None, in_place: bool):
     return dest, None
 
 def process_file(input_file: str, preset: str, output: str | None = None, in_place: bool = False,
-                 auto_speaker_colors: bool = True):
+                 auto_speaker_colors: bool = True, font_name: str | None = None):
     source = Path(input_file).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"Input file not found: {source}")
     if source.suffix.lower() != ".ass":
         raise ValueError("Only .ass subtitle files are supported.")
     text, encoding = read_text(source)
-    updated, count = style_ass_text(text, preset, auto_speaker_colors)
+    updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name)
     dest, backup = output_path_for(source, output, in_place)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", encoding=encoding, newline="") as f:
@@ -258,6 +260,7 @@ class App:
         self.input_var = tk.StringVar()
         self.output_var = tk.StringVar()
         self.preset_var = tk.StringVar(value="Anime Fansub")
+        self.font_var = tk.StringVar(value="Noto Sans")
         self.inplace_var = tk.BooleanVar(value=False)
         self.speaker_colors_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="Choose an ASS file to begin.")
@@ -284,6 +287,15 @@ class App:
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(15, 5))
         combo = ttk.Combobox(outer, textvariable=self.preset_var, values=list(PRESETS), state="readonly")
         combo.pack(fill="x")
+        tk.Label(outer, text="Subtitle font (choose or type installed font name)", bg="#111318", fg="#eeeeF2",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 5))
+        font_combo = ttk.Combobox(outer, textvariable=self.font_var,
+            values=["Noto Sans", "Arial", "Arial Unicode MS", "Roboto", "Roboto Condensed", "Inter",
+                    "Montserrat", "Poppins", "Open Sans", "Nunito", "Lato", "Source Sans 3",
+                    "Comic Sans MS", "Trebuchet MS", "Verdana", "Tahoma", "Georgia"], state="normal")
+        font_combo.pack(fill="x")
+        tk.Label(outer, text="Font must be installed on the device playing the subtitle.", bg="#111318", fg="#8f98aa",
+                 font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 0))
         tk.Checkbutton(outer, text="Auto color English speaker names (each character gets a distinct color)",
                        variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
@@ -331,7 +343,8 @@ class App:
                 self.input_var.get(), self.preset_var.get(),
                 output=self.output_var.get() or None,
                 in_place=self.inplace_var.get(),
-                auto_speaker_colors=self.speaker_colors_var.get())
+                auto_speaker_colors=self.speaker_colors_var.get(),
+                font_name=self.font_var.get().strip() or None)
             msg = f"Success: updated {count} style(s). Saved to: {dest}"
             if backup:
                 msg += f" Backup: {backup}"
@@ -346,6 +359,7 @@ def main():
     parser.add_argument("input", nargs="?", help="Input .ass file")
     parser.add_argument("-p", "--preset", choices=list(PRESETS), default="Anime Fansub")
     parser.add_argument("-o", "--output", help="Output .ass path (default: name.styled.ass)")
+    parser.add_argument("--font", help="Override ASS font name (must be installed on playback device)")
     parser.add_argument("--in-place", action="store_true", help="Overwrite input after making timestamped .bak backup")
     parser.add_argument("--no-speaker-colors", action="store_true", help="Disable automatic English speaker-name colors")
     parser.add_argument("--list-presets", action="store_true", help="List available presets")
@@ -356,7 +370,8 @@ def main():
     if args.input:
         try:
             dest, count, backup = process_file(args.input, args.preset, args.output, args.in_place,
-                                               auto_speaker_colors=not args.no_speaker_colors)
+                                               auto_speaker_colors=not args.no_speaker_colors,
+                                               font_name=args.font)
             print(f"Done: {count} style(s) updated -> {dest}")
             if backup:
                 print(f"Backup: {backup}")
