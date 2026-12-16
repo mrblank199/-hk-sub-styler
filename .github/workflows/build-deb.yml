@@ -64,10 +64,10 @@ jobs:
           Type=Application
           Categories=AudioVideo;Video;
           EOF
-          dpkg-deb --root-owner-group --build "$ROOT" "hk-sub-styler_1.0.0_all.deb"
+          dpkg-deb --root-owner-group --build "$ROOT" "hk-sub-styler_1.1.0_amd64.deb"
       - name: Upload Debian package
         uses: actions/upload-artifact@v4
         with:
           name: hk-sub-styler-deb
-          path: hk-sub-styler_1.0.0_all.deb
+          path: hk-sub-styler_1.1.0_amd64.deb
           if-no-files-found: error
