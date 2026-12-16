@@ -162,7 +162,7 @@ def colorize_english_speakers(text: str):
                             if end < 0:
                                 break
                             pos = end + 1
-                        body = body[:pos] + "{\\\\c&H" + color + "&}" + body[pos:]
+                        body = body[:pos] + "{\\c&H" + color + "&}" + body[pos:]
                         fields[ti] = body
                         line = prefix + ":" + ",".join(fields)
                         colored.add(speaker)
@@ -236,16 +236,16 @@ def _srt_time_to_ass(value: str) -> str:
     return f"{match.group(1)}:{match.group(2)}:{match.group(3)}.{match.group(4)[:2]}"
 
 def _srt_text_to_ass(value: str) -> str:
-    value = value.replace("\\r\\n", "\\n").replace("\\r", "\\n")
-    value = re.sub(r"<br\\s*/?>", r"\\N", value, flags=re.I)
-    value = re.sub(r"</?i>", lambda m: r"{\\i1}" if not m.group(0).startswith("</") else r"{\\i0}", value, flags=re.I)
-    value = re.sub(r"</?b>", lambda m: r"{\\b1}" if not m.group(0).startswith("</") else r"{\\b0}", value, flags=re.I)
-    value = re.sub(r"</?u>", lambda m: r"{\\u1}" if not m.group(0).startswith("</") else r"{\\u0}", value, flags=re.I)
-    value = re.sub(r"<font\\s+color=[\"']?(#[0-9a-fA-F]{6})[\"']?\\s*>",
-                   lambda m: "{\\c&H" + m.group(1)[5:7] + m.group(1)[3:5] + m.group(1)[1:3] + "&}", value, flags=re.I)
-    value = re.sub(r"</font>", r"{\\c}", value, flags=re.I)
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    value = re.sub(r"<br\s*/?>", r"\N", value, flags=re.I)
+    value = re.sub(r"</?i>", lambda m: r"{\i1}" if not m.group(0).startswith("</") else r"{\i0}", value, flags=re.I)
+    value = re.sub(r"</?b>", lambda m: r"{\b1}" if not m.group(0).startswith("</") else r"{\b0}", value, flags=re.I)
+    value = re.sub(r"</?u>", lambda m: r"{\u1}" if not m.group(0).startswith("</") else r"{\u0}", value, flags=re.I)
+    value = re.sub(r"<font\s+color=[\"']?(#[0-9a-fA-F]{6})[\"']?\s*>",
+                   lambda m: "{\c&H" + m.group(1)[5:7] + m.group(1)[3:5] + m.group(1)[1:3] + "&}", value, flags=re.I)
+    value = re.sub(r"</font>", r"{\c}", value, flags=re.I)
     value = re.sub(r"<[^>]+>", "", value)
-    return value.replace("{", r"\{") .replace("\\n", r"\N")
+    return value.replace("\n", r"\N")
 
 def convert_srt_to_ass(text: str, preset_name: str, font_name: str | None = None,
                        auto_speaker_colors: bool = True, style_overrides: dict | None = None):
@@ -259,52 +259,48 @@ def convert_srt_to_ass(text: str, preset_name: str, font_name: str | None = None
                     "OutlineColour", "BackColour", "Bold", "Italic", "Underline",
                     "StrikeOut", "ScaleX", "ScaleY", "Spacing", "Angle", "BorderStyle",
                     "Outline", "Shadow", "Alignment", "MarginL", "MarginR", "MarginV", "Encoding"]
-    style_values = {
-        "Name": "Default", "Underline": "0", "StrikeOut": "0", "ScaleX": "100",
-        "ScaleY": "100", "Spacing": "0", "Angle": "0",
-    }
+    style_values = {"Name": "Default", "Underline": "0", "StrikeOut": "0",
+                    "ScaleX": "100", "ScaleY": "100", "Spacing": "0", "Angle": "0"}
     style_values.update(style)
     style_line = "Style: " + ",".join(str(style_values.get(k, "")) for k in style_format)
     event_format = ["Layer", "Start", "End", "Style", "Name", "MarginL", "MarginR",
                     "MarginV", "Effect", "Text"]
-    blocks = re.split(r"(?:\\r?\\n){2,}", text.strip().lstrip("\\ufeff"))
+    blocks = re.split(r"(?:\r?\n){2,}", text.strip().lstrip("\ufeff"))
     events = []
     for block in blocks:
-        lines = block.replace("\\r", "").split("\\n")
-        lines = [line for line in lines if line.strip()]
+        lines = [line for line in block.replace("\r", "").split("\n") if line.strip()]
         if not lines:
             continue
         timing_index = next((i for i, line in enumerate(lines)
-                             if "-->" in line and re.search(r"\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}", line)), None)
+                             if "-->" in line and re.search(r"\d{2}:\d{2}:\d{2}[,.]\d{3}", line)), None)
         if timing_index is None:
             continue
-        timing = re.match(r"\\s*(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})\\s*-->\\s*(\\d{2}:\\d{2}:\\d{2}[,.]\\d{3})", lines[timing_index])
+        timing = re.match(r"\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})", lines[timing_index])
         if not timing:
             continue
         start, end = _srt_time_to_ass(timing.group(1)), _srt_time_to_ass(timing.group(2))
         body_lines = lines[timing_index + 1:]
         if not body_lines:
             continue
-        body = _srt_text_to_ass("\\n".join(body_lines))
+        body = _srt_text_to_ass("\n".join(body_lines))
         speaker = ""
-        speaker_match = re.match(r"^([A-Za-z][A-Za-z0-9 _.'’\\-]{0,29}):\\s+", body)
+        speaker_match = re.match(r"^([A-Za-z][A-Za-z0-9 _.'’\-]{0,29}):\s+", body)
         if speaker_match:
             speaker = speaker_match.group(1).strip()
-        # Quote commas in the Text field by joining the fixed ASS columns first.
         events.append("Dialogue: 0," + start + "," + end + ",Default," + speaker +
                       ",0,0,0,," + body)
     if not events:
         raise ValueError("No valid SRT subtitle cues found. Check the file's timestamps and text.")
-    header = [
-        "[Script Info]", "Title: HK SUB STYLER converted subtitle", "ScriptType: v4.00+",
-        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "",
-        "[V4+ Styles]", "Format: " + ", ".join(style_format), style_line, "",
-        "[Events]", "Format: " + ", ".join(event_format),
-    ]
-    result = "\\n".join(header + events) + "\\n"
+    header = ["[Script Info]", "Title: HK SUB STYLER converted subtitle",
+              "ScriptType: v4.00+", "WrapStyle: 2", "ScaledBorderAndShadow: yes",
+              "YCbCr Matrix: TV.709", "", "[V4+ Styles]",
+              "Format: " + ", ".join(style_format), style_line, "",
+              "[Events]", "Format: " + ", ".join(event_format)]
+    result = "\n".join(header + events) + "\n"
     if auto_speaker_colors:
         result, _ = colorize_english_speakers(result)
     return result, len(events)
+
 
 def output_path_for(source: Path, output: str | None, in_place: bool):
     if in_place:
