@@ -1,0 +1,58 @@
+name: Build Debian package
+
+on:
+  push:
+    paths:
+      - 'hk_sub_styler.py'
+      - 'packaging/**'
+      - '.github/workflows/build-deb.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .deb package
+        run: |
+          set -e
+          ROOT="$PWD/pkgroot"
+          mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/share/hk-sub-styler" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
+          install -m 0644 hk_sub_styler.py "$ROOT/usr/share/hk-sub-styler/hk_sub_styler.py"
+          cat > "$ROOT/DEBIAN/control" <<'EOF'
+          Package: hk-sub-styler
+          Version: 1.0.0
+          Section: utils
+          Priority: optional
+          Architecture: all
+          Depends: python3 (>= 3.10), python3-tk
+          Recommends: fonts-noto-core
+          Maintainer: kyal yaung min lay
+          Description: Offline ASS subtitle style editor
+           HK SUB STYLER applies selectable style presets to ASS subtitle style
+           records. Includes a graphical interface and command-line mode.
+          EOF
+          cat > "$ROOT/usr/bin/hk-sub-styler" <<'EOF'
+          #!/bin/sh
+          exec python3 /usr/share/hk-sub-styler/hk_sub_styler.py "$@"
+          EOF
+          chmod 0755 "$ROOT/usr/bin/hk-sub-styler"
+          cat > "$ROOT/usr/share/applications/hk-sub-styler.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=HK SUB STYLER
+          Comment=Offline ASS subtitle style editor
+          Exec=hk-sub-styler
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Video;
+          EOF
+          dpkg-deb --root-owner-group --build "$ROOT" "hk-sub-styler_1.0.0_all.deb"
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: hk-sub-styler-deb
+          path: hk-sub-styler_1.0.0_all.deb
+          if-no-files-found: error
