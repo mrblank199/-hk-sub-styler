@@ -325,6 +325,10 @@ def process_file(input_file: str, preset: str, output: str | None = None, in_pla
     suffix = source.suffix.lower()
     text, encoding = read_text(source)
     if suffix == ".srt":
+        if in_place:
+            raise ValueError("SRT files are never overwritten. Export the styled result as a separate .ass file.")
+        if output and Path(output).suffix.lower() != ".ass":
+            output = str(Path(output).with_suffix(".ass"))
         updated, count = convert_srt_to_ass(text, preset, font_name, auto_speaker_colors, style_overrides)
     elif suffix == ".ass":
         updated, count = style_ass_text(text, preset, auto_speaker_colors, font_name, style_overrides)
