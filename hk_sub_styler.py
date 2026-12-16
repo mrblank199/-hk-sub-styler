@@ -125,15 +125,56 @@ SPEAKER_COLORS = [
     "B080FF", "40D0D0", "6090FF", "FFB060",
     "80DFFF", "D0A0FF", "60E0A0", "FF9090",
 ]
-ENGLISH_SPEAKER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _.'’\\-]{0,29}$")
+# Common capitalized English words are excluded to reduce false positives.
+# This is an offline heuristic, not AI-based named-entity recognition.
+COMMON_CAPITALIZED_WORDS = {
+    "I", "A", "An", "The", "This", "That", "These", "Those", "He", "She",
+    "It", "We", "They", "You", "Me", "My", "Your", "His", "Her", "Our",
+    "Their", "Who", "What", "Where", "When", "Why", "How", "Yes", "No",
+    "Okay", "Ok", "Well", "But", "And", "Or", "So", "If", "Then", "Because",
+    "However", "Please", "Sorry", "Thanks", "Thank", "Hello", "Hi", "Good",
+    "Morning", "Night", "Today", "Tomorrow", "Yesterday", "Now", "Here",
+    "There", "Come", "Go", "Get", "Let", "Look", "Listen", "Wait", "Stop",
+    "Come", "Don't", "Can", "Could", "Would", "Should", "Will", "Did",
+    "Does", "Do", "Is", "Are", "Was", "Were", "Have", "Has", "Had",
+    "Not", "Never", "Always", "Maybe", "Really", "Just", "Only", "One",
+    "Two", "First", "Last", "Mr", "Mrs", "Miss", "Dr",
+}
+ENGLISH_WORD_RE = re.compile(r"[A-Z][a-z]+(?:['’][A-Z]?[a-z]+)?")
+
+def _name_color(name: str) -> str:
+    return SPEAKER_COLORS[zlib.crc32(name.casefold().encode("utf-8")) % len(SPEAKER_COLORS)]
+
+def colorize_english_names(text: str):
+    """Color likely English proper names anywhere inside ASS dialogue text.
+
+    It intentionally works on the Text field, not only the ASS Name/Speaker field.
+    Capitalized common words are skipped; repeated names always get the same color.
+    """
+    output = []
+    found = set()
+    # Keep ASS override blocks untouched and only inspect ordinary text between them.
+    parts = re.split(r"(\{[^}]*\})", text)
+    for part in parts:
+        if part.startswith("{") and part.endswith("}"):
+            output.append(part)
+            continue
+        def replace(match):
+            word = match.group(0)
+            if word in COMMON_CAPITALIZED_WORDS:
+                return word
+            found.add(word)
+            return r"{\c&H" + _name_color(word) + "&}" + word + r"{\c}"
+        output.append(ENGLISH_WORD_RE.sub(replace, part))
+    return "".join(output), len(found)
 
 def colorize_english_speakers(text: str):
-    """Colorize dialogue lines whose ASS Name field is an English speaker name."""
+    """Backward-compatible alias: color names found in dialogue text."""
     lines = text.splitlines(keepends=True)
     in_events = False
     event_format = None
     output = []
-    colored = set()
+    found = set()
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
@@ -150,24 +191,14 @@ def colorize_english_speakers(text: str):
             fields = record.split(",", len(event_format) - 1)
             if len(fields) == len(event_format):
                 indexes = {name.lower(): i for i, name in enumerate(event_format)}
-                ni, ti = indexes.get("name"), indexes.get("text")
-                if ni is not None and ti is not None:
-                    speaker = fields[ni].strip()
-                    if ENGLISH_SPEAKER_RE.fullmatch(speaker):
-                        color = SPEAKER_COLORS[zlib.crc32(speaker.casefold().encode("utf-8")) % len(SPEAKER_COLORS)]
-                        body = fields[ti]
-                        pos = 0
-                        while body.startswith("{\\", pos):
-                            end = body.find("}", pos + 2)
-                            if end < 0:
-                                break
-                            pos = end + 1
-                        body = body[:pos] + "{\\c&H" + color + "&}" + body[pos:]
-                        fields[ti] = body
-                        line = prefix + ":" + ",".join(fields)
-                        colored.add(speaker)
+                ti = indexes.get("text")
+                if ti is not None:
+                    fields[ti], count = colorize_english_names(fields[ti])
+                    if count:
+                        found.add("colored")
+                    line = prefix + ":" + ",".join(fields)
         output.append(line)
-    return "".join(output), len(colored)
+    return "".join(output), len(found)
 
 def style_ass_text(text: str, preset_name: str, auto_speaker_colors: bool = True, font_name: str | None = None, style_overrides: dict | None = None):
     if preset_name not in PRESETS:
