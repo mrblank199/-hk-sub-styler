@@ -16,34 +16,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install offline AI runtime and model
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "spacy==3.8.7" pyinstaller
+          python -m pip install "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+      - name: Build self-contained application
+        run: |
+          set -e
+          python -m PyInstaller --noconfirm --clean --onefile --name hk-sub-styler \
+            --collect-all spacy --collect-all en_core_web_sm \
+            --collect-all thinc --collect-all cymem --collect-all preshed \
+            --collect-all murmurhash --collect-all srsly --collect-all catalogue \
+            --collect-all confection --collect-all blis --collect-all wasabi \
+            --collect-all weasel --collect-all typer --collect-all pydantic \
+            --collect-all numpy --hidden-import en_core_web_sm hk_sub_styler.py
       - name: Build .deb package
         run: |
           set -e
           ROOT="$PWD/pkgroot"
-          mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/share/hk-sub-styler" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
-          install -m 0644 hk_sub_styler.py "$ROOT/usr/share/hk-sub-styler/hk_sub_styler.py"
+          mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/hk-sub-styler" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
+          install -m 0755 dist/hk-sub-styler "$ROOT/usr/lib/hk-sub-styler/hk-sub-styler"
           cat > "$ROOT/DEBIAN/control" <<'EOF'
           Package: hk-sub-styler
-          Version: 1.0.0
+          Version: 1.1.0
           Section: utils
           Priority: optional
-          Architecture: all
-          Depends: python3 (>= 3.10), python3-tk
+          Architecture: amd64
+          Depends: libc6
           Recommends: fonts-noto-core
           Maintainer: kyal yaung min lay
-          Description: Offline ASS subtitle style editor
-           HK SUB STYLER applies selectable style presets to ASS subtitle style
-           records. Includes a graphical interface and command-line mode.
+          Description: Offline AI ASS subtitle style editor
+           HK SUB STYLER uses a bundled offline English PERSON recognition model
+           to color character names in ASS and SRT subtitles.
           EOF
           cat > "$ROOT/usr/bin/hk-sub-styler" <<'EOF'
           #!/bin/sh
-          exec python3 /usr/share/hk-sub-styler/hk_sub_styler.py "$@"
+          exec /usr/lib/hk-sub-styler/hk-sub-styler "$@"
           EOF
           chmod 0755 "$ROOT/usr/bin/hk-sub-styler"
           cat > "$ROOT/usr/share/applications/hk-sub-styler.desktop" <<'EOF'
           [Desktop Entry]
           Name=HK SUB STYLER
-          Comment=Offline ASS subtitle style editor
+          Comment=Offline AI ASS subtitle style editor
           Exec=hk-sub-styler
           Terminal=false
           Type=Application
