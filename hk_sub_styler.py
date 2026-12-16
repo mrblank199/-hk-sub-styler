@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HK SUB STYLER - cross-platform ASS subtitle style editor.
+"""HK SUB STYLER - cross-platform ASS subtitle style editor with offline AI name detection.
 Developer by kyal yaung min lay
 """
 from __future__ import annotations
