@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import os
 import re
 import zlib
@@ -125,51 +126,100 @@ SPEAKER_COLORS = [
     "B080FF", "40D0D0", "6090FF", "FFB060",
     "80DFFF", "D0A0FF", "60E0A0", "FF9090",
 ]
-# Common capitalized English words are excluded to reduce false positives.
-# This is an offline heuristic, not AI-based named-entity recognition.
-COMMON_CAPITALIZED_WORDS = {
-    "I", "A", "An", "The", "This", "That", "These", "Those", "He", "She",
-    "It", "We", "They", "You", "Me", "My", "Your", "His", "Her", "Our",
-    "Their", "Who", "What", "Where", "When", "Why", "How", "Yes", "No",
-    "Okay", "Ok", "Well", "But", "And", "Or", "So", "If", "Then", "Because",
-    "However", "Please", "Sorry", "Thanks", "Thank", "Hello", "Hi", "Good",
-    "Morning", "Night", "Today", "Tomorrow", "Yesterday", "Now", "Here",
-    "There", "Come", "Go", "Get", "Let", "Look", "Listen", "Wait", "Stop",
-    "Come", "Don't", "Can", "Could", "Would", "Should", "Will", "Did",
-    "Does", "Do", "Is", "Are", "Was", "Were", "Have", "Has", "Had",
-    "Not", "Never", "Always", "Maybe", "Really", "Just", "Only", "One",
-    "Two", "First", "Last", "Mr", "Mrs", "Miss", "Dr",
-}
-ENGLISH_WORD_RE = re.compile(r"[A-Z][a-z]+(?:['’][A-Z]?[a-z]+)?")
+# Offline AI named-entity recognition. The en_core_web_sm model is bundled
+# into release builds; no network calls are made by the application.
+_NLP = None
+_NLP_ERROR = None
+
+def _load_name_model():
+    global _NLP, _NLP_ERROR
+    if _NLP is not None:
+        return _NLP
+    if _NLP_ERROR is not None:
+        raise RuntimeError(_NLP_ERROR)
+    try:
+        import en_core_web_sm
+        _NLP = en_core_web_sm.load(disable=["tagger", "parser", "lemmatizer", "attribute_ruler"])
+        if "ner" not in _NLP.pipe_names:
+            raise RuntimeError("The offline English NER model has no NER pipeline.")
+        return _NLP
+    except Exception as exc:
+        _NLP_ERROR = ("Offline AI model is unavailable. Install the complete HK SUB STYLER "
+                      "release (which includes the English PERSON model). Details: " + str(exc))
+        raise RuntimeError(_NLP_ERROR) from exc
+
+def _names_file():
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming")))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    folder = base / "hk-sub-styler"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "character_names.json"
+
+def load_character_names():
+    path = _names_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return sorted({str(x).strip() for x in data if str(x).strip()}, key=str.casefold)
+    except (OSError, ValueError, TypeError):
+        pass
+    return []
+
+def save_character_names(names):
+    clean = sorted({str(x).strip() for x in names if str(x).strip()}, key=str.casefold)
+    _names_file().write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+    return clean
 
 def _name_color(name: str) -> str:
     return SPEAKER_COLORS[zlib.crc32(name.casefold().encode("utf-8")) % len(SPEAKER_COLORS)]
 
 def colorize_english_names(text: str):
-    """Color likely English proper names anywhere inside ASS dialogue text.
+    """Color AI-detected PERSON entities and manually confirmed character names.
 
-    It intentionally works on the Text field, not only the ASS Name/Speaker field.
-    Capitalized common words are skipped; repeated names always get the same color.
+    ASS override blocks are never passed to the NLP model or modified.
+    Names are colored consistently across all dialogue lines.
     """
+    nlp = _load_name_model()
+    known_names = load_character_names()
     output = []
     found = set()
-    # Keep ASS override blocks untouched and only inspect ordinary text between them.
     parts = re.split(r"(\{[^}]*\})", text)
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
             output.append(part)
             continue
-        def replace(match):
-            word = match.group(0)
-            if word in COMMON_CAPITALIZED_WORDS:
-                return word
-            found.add(word)
-            return r"{\c&H" + _name_color(word) + "&}" + word + r"{\c}"
-        output.append(ENGLISH_WORD_RE.sub(replace, part))
+        spans = []
+        doc = nlp(part)
+        for ent in doc.ents:
+            if ent.label_ == "PERSON" and ent.text.strip():
+                spans.append((ent.start_char, ent.end_char, ent.text.strip()))
+        # Manually confirmed names supplement AI recognition for anime/fantasy names.
+        for name in known_names:
+            for match in re.finditer(r"(?<!\w)" + re.escape(name) + r"(?!\w)", part, flags=re.I):
+                spans.append((match.start(), match.end(), name))
+        # Resolve overlaps by preferring the longest name at the same start position.
+        chosen = {}
+        for a, b, name in spans:
+            if a not in chosen or b > chosen[a][0]:
+                chosen[a] = (b, name)
+        cursor = 0
+        colored = []
+        for a in sorted(chosen):
+            b, name = chosen[a]
+            if a < cursor:
+                continue
+            colored.append(part[cursor:a])
+            colored.append(r"{\c&H" + _name_color(name) + "&}" + part[a:b] + r"{\c}")
+            found.add(name.casefold())
+            cursor = b
+        colored.append(part[cursor:])
+        output.append("".join(colored))
     return "".join(output), len(found)
 
 def colorize_english_speakers(text: str):
-    """Backward-compatible alias: color names found in dialogue text."""
+    """Backward-compatible entry point: AI-color PERSON entities in ASS Dialogue text."""
     lines = text.splitlines(keepends=True)
     in_events = False
     event_format = None
@@ -431,10 +481,13 @@ class App:
         tk.Button(outer, text="EDIT INDIVIDUAL ASS STYLES  ✎", command=self.open_style_editor,
                   bg="#303747", fg="white", activebackground="#414c61",
                   relief="flat", font=("Segoe UI", 10, "bold"), pady=9).pack(fill="x", pady=(12, 5))
-        tk.Checkbutton(outer, text="Auto color likely English names anywhere in subtitle text",
+        tk.Checkbutton(outer, text="Offline AI: detect and color PERSON names in subtitle text",
                        variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
                        selectcolor="#242936", font=("Segoe UI", 9)).pack(anchor="w", pady=(12, 4))
+        tk.Button(outer, text="REVIEW / MANAGE CHARACTER NAMES", command=self.manage_character_names,
+                  bg="#303747", fg="white", activebackground="#414c61",
+                  relief="flat", font=("Segoe UI", 9, "bold"), pady=8).pack(fill="x", pady=(3, 8))
         tk.Checkbutton(outer, text="Overwrite input file (create timestamped .bak backup)",
                        variable=self.inplace_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
@@ -638,6 +691,28 @@ class App:
         p = filedialog.asksaveasfilename(defaultextension=".ass", filetypes=[("ASS subtitles", "*.ass")])
         if p:
             self.output_var.set(p)
+
+    def manage_character_names(self):
+        win = tk.Toplevel(self.root)
+        win.title("Character Name Dictionary — HK SUB STYLER")
+        win.geometry("520x440")
+        win.configure(bg="#111318")
+        tk.Label(win, text="Confirmed character / person names", bg="#111318",
+                 fg="white", font=("Segoe UI", 14, "bold")).pack(anchor="w", padx=16, pady=(16, 5))
+        tk.Label(win, text="One name per line. These names are always colored, even if AI misses them.",
+                 bg="#111318", fg="#aeb5c5", wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(0, 10))
+        editor = tk.Text(win, bg="#202430", fg="white", insertbackground="white",
+                         relief="flat", font=("Segoe UI", 11), padx=10, pady=10)
+        editor.pack(fill="both", expand=True, padx=16, pady=4)
+        editor.insert("1.0", "\n".join(load_character_names()))
+        def save():
+            names = editor.get("1.0", "end").splitlines()
+            clean = save_character_names(names)
+            self.status_var.set(f"Saved {len(clean)} confirmed character name(s) for future subtitle jobs.")
+            win.destroy()
+        tk.Button(win, text="SAVE NAME DICTIONARY", command=save,
+                  bg="#7c4dff", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=14, pady=9).pack(anchor="e", padx=16, pady=14)
 
     def apply(self):
         try:
