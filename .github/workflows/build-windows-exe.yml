@@ -1,0 +1,44 @@
+name: Build Windows EXE
+
+on:
+  push:
+    paths:
+      - 'hk_sub_styler.py'
+      - '.github/workflows/build-windows-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pyinstaller
+
+      - name: Build standalone Windows GUI executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "HK SUB STYLER" hk_sub_styler.py
+
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/HK SUB STYLER.exe")) {
+            throw "EXE build output was not created."
+          }
+          Get-Item "dist/HK SUB STYLER.exe" | Format-List Name,Length
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hk-sub-styler-windows-exe
+          path: "dist/HK SUB STYLER.exe"
+          if-no-files-found: error
