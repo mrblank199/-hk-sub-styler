@@ -323,7 +323,7 @@ def _srt_text_to_ass(value: str) -> str:
     value = re.sub(r"</?b>", lambda m: r"{\b1}" if not m.group(0).startswith("</") else r"{\b0}", value, flags=re.I)
     value = re.sub(r"</?u>", lambda m: r"{\u1}" if not m.group(0).startswith("</") else r"{\u0}", value, flags=re.I)
     value = re.sub(r"<font\s+color=[\"']?(#[0-9a-fA-F]{6})[\"']?\s*>",
-                   lambda m: "{\c&H" + m.group(1)[5:7] + m.group(1)[3:5] + m.group(1)[1:3] + "&}", value, flags=re.I)
+                   lambda m: r"{\c&H" + m.group(1)[5:7] + m.group(1)[3:5] + m.group(1)[1:3] + "&}", value, flags=re.I)
     value = re.sub(r"</font>", r"{\c}", value, flags=re.I)
     value = re.sub(r"<[^>]+>", "", value)
     return value.replace("\n", r"\N")
