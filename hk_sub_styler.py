@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+import tkinter.font as tkfont
 
 APP_NAME = "HK SUB STYLER"
 DEVELOPER = "Developer by kyal yaung min lay"
@@ -254,13 +255,15 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("700x540")
-        self.root.minsize(570, 470)
+        self.root.geometry("700x580")
+        self.root.minsize(570, 510)
         self.root.configure(bg="#111318")
         self.input_var = tk.StringVar()
         self.output_var = tk.StringVar()
         self.preset_var = tk.StringVar(value="Anime Fansub")
-        self.font_var = tk.StringVar(value="Noto Sans")
+        self.font_families = self._get_installed_fonts()
+        initial_font = "Noto Sans" if "Noto Sans" in self.font_families else (self.font_families[0] if self.font_families else "Arial")
+        self.font_var = tk.StringVar(value=initial_font)
         self.inplace_var = tk.BooleanVar(value=False)
         self.speaker_colors_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="Choose an ASS file to begin.")
@@ -287,15 +290,21 @@ class App:
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(15, 5))
         combo = ttk.Combobox(outer, textvariable=self.preset_var, values=list(PRESETS), state="readonly")
         combo.pack(fill="x")
-        tk.Label(outer, text="Subtitle font (choose or type installed font name)", bg="#111318", fg="#eeeeF2",
+        tk.Label(outer, text="Installed fonts on this PC", bg="#111318", fg="#eeeeF2",
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 5))
-        font_combo = ttk.Combobox(outer, textvariable=self.font_var,
-            values=["Noto Sans", "Arial", "Arial Unicode MS", "Roboto", "Roboto Condensed", "Inter",
-                    "Montserrat", "Poppins", "Open Sans", "Nunito", "Lato", "Source Sans 3",
-                    "Comic Sans MS", "Trebuchet MS", "Verdana", "Tahoma", "Georgia"], state="normal")
-        font_combo.pack(fill="x")
-        tk.Label(outer, text="Font must be installed on the device playing the subtitle.", bg="#111318", fg="#8f98aa",
-                 font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 0))
+        font_row = tk.Frame(outer, bg="#111318")
+        font_row.pack(fill="x")
+        self.font_combo = ttk.Combobox(font_row, textvariable=self.font_var,
+            values=self.font_families, state="readonly")
+        self.font_combo.pack(side="left", fill="x", expand=True)
+        tk.Button(font_row, text="Refresh", command=self.refresh_fonts, bg="#303747", fg="white",
+                  activebackground="#414c61", relief="flat", padx=14).pack(side="left", padx=(8, 0))
+        self.font_preview = tk.Label(outer, text="Anime Subtitle Preview — မြန်မာစာ English",
+            bg="#202430", fg="#ffffff", padx=10, pady=9, anchor="w")
+        self.font_preview.pack(fill="x", pady=(6, 0))
+        self.font_combo.bind("<<ComboboxSelected>>", self.preview_font)
+        tk.Label(outer, text="Only fonts installed on this PC are listed. Install a font first, then press Refresh.",
+                 bg="#111318", fg="#8f98aa", font=("Segoe UI", 8)).pack(anchor="w", pady=(3, 0))
         tk.Checkbutton(outer, text="Auto color English speaker names (each character gets a distinct color)",
                        variable=self.speaker_colors_var, bg="#111318", fg="#eeeeF2",
                        activebackground="#111318", activeforeground="#ffffff",
@@ -311,6 +320,28 @@ class App:
                  wraplength=640, justify="left").pack(anchor="w", pady=(4, 12))
         tk.Label(outer, text=DEVELOPER, bg="#111318", fg="#777f91",
                  font=("Segoe UI", 9)).pack(side="bottom", anchor="w")
+
+    def _get_installed_fonts(self):
+        try:
+            return sorted(set(tkfont.families(self.root)), key=str.casefold)
+        except tk.TclError:
+            return []
+
+    def refresh_fonts(self):
+        self.font_families = self._get_installed_fonts()
+        self.font_combo.configure(values=self.font_families)
+        if self.font_families and self.font_var.get() not in self.font_families:
+            self.font_var.set(self.font_families[0])
+        self.preview_font()
+        self.status_var.set(f"Found {len(self.font_families)} installed font families on this PC.")
+
+    def preview_font(self, _event=None):
+        family = self.font_var.get().strip()
+        if family:
+            try:
+                self.font_preview.configure(font=(family, 14))
+            except tk.TclError:
+                self.font_preview.configure(font=("TkDefaultFont", 12))
 
     def _file_row(self, parent, label, variable, command):
         tk.Label(parent, text=label, bg="#111318", fg="#eeeeF2",
